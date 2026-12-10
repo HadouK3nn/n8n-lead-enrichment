@@ -1,0 +1,209 @@
+{
+  "name": "Lead Gen: Hunter.io + Apollo Enrichment -> Google Sheets",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "manual-trigger",
+      "name": "Manual Trigger",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [0, 0]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "industry",
+              "name": "industry",
+              "type": "string",
+              "value": "software"
+            },
+            {
+              "id": "location",
+              "name": "location",
+              "type": "string",
+              "value": ""
+            },
+            {
+              "id": "companyLimit",
+              "name": "companyLimit",
+              "type": "number",
+              "value": 10
+            },
+            {
+              "id": "leadsPerCompany",
+              "name": "leadsPerCompany",
+              "type": "number",
+              "value": 5
+            },
+            {
+              "id": "seniority",
+              "name": "seniority",
+              "type": "string",
+              "value": "senior,executive"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "search-criteria",
+      "name": "Search Criteria",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.3,
+      "position": [260, 0]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apollo.io/api/v1/mixed_companies/search",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { \"q_organization_keyword_tags\": [$json.industry], \"organization_locations\": $json.location ? [$json.location] : [], \"page\": 1, \"per_page\": $json.companyLimit } }}",
+        "options": {}
+      },
+      "id": "apollo-search-companies",
+      "name": "Apollo - Search Companies",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [520, 0]
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = [];\nconst response = $input.first().json;\nconst orgs = response.organizations || response.accounts || [];\nfor (const org of orgs) {\n  if (!org.primary_domain) continue;\n  items.push({\n    json: {\n      companyName: org.name || '',\n      domain: org.primary_domain,\n      website: org.website_url || ('https://' + org.primary_domain),\n      industry: org.industry || $('Search Criteria').item.json.industry,\n    }\n  });\n}\nreturn items;"
+      },
+      "id": "flatten-companies",
+      "name": "Flatten Companies",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [780, 0]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "https://api.hunter.io/v2/domain-search",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpQueryAuth",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "domain",
+              "value": "={{ $json.domain }}"
+            },
+            {
+              "name": "limit",
+              "value": "={{ $('Search Criteria').item.json.leadsPerCompany }}"
+            },
+            {
+              "name": "seniority",
+              "value": "={{ $('Search Criteria').item.json.seniority }}"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "hunter-domain-search",
+      "name": "Hunter - Domain Search",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1040, 0]
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = [];\nconst companies = $('Flatten Companies').all();\nconst responses = $input.all();\nconst titleKeywords = ['ceo','chief executive','cfo','chief financial','coo','chief operating','cto','chief technology','cmo','chief marketing','cio','chief information','chro','chief human','founder','owner','president','vice president',' vp','svp','evp','director','head of','managing director','general manager','managing partner','general partner','equity partner','senior partner','principal'];\nfunction isDecisionMaker(title) {\n  if (!title) return false;\n  const t = ' ' + title.toLowerCase();\n  return titleKeywords.some(k => t.includes(k));\n}\nfor (let i = 0; i < responses.length; i++) {\n  const response = responses[i].json;\n  const domainInfo = companies[i].json;\n  const emails = (response.data && response.data.emails) || [];\n  for (const e of emails) {\n    if (!e.value) continue;\n    if (!isDecisionMaker(e.position)) continue;\n    items.push({\n      json: {\n        companyName: domainInfo.companyName,\n        domain: domainInfo.domain,\n        website: domainInfo.website,\n        industry: domainInfo.industry,\n        firstName: e.first_name || '',\n        lastName: e.last_name || '',\n        fullName: [e.first_name, e.last_name].filter(Boolean).join(' '),\n        title: e.position || '',\n        email: e.value,\n        emailConfidence: e.confidence || '',\n        phone: e.phone_number || '',\n      }\n    });\n  }\n}\nreturn items;"
+      },
+      "id": "flatten-hunter-leads",
+      "name": "Flatten Hunter Leads",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1300, 0]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.apollo.io/api/v1/people/match",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ { \"email\": $json.email, \"first_name\": $json.firstName, \"last_name\": $json.lastName, \"organization_name\": $json.companyName, \"reveal_personal_emails\": false } }}",
+        "options": {}
+      },
+      "id": "apollo-enrich-person",
+      "name": "Apollo - Enrich Person",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1560, 0]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "const apollo = ($input.item.json.person) || {};\nconst lead = $('Flatten Hunter Leads').item.json;\nreturn {\n  json: {\n    'Company': lead.companyName,\n    'Domain': lead.domain,\n    'Website': lead.website,\n    'Industry': lead.industry,\n    'First Name': lead.firstName,\n    'Last Name': lead.lastName,\n    'Full Name': lead.fullName,\n    'Job Title': lead.title || apollo.title || '',\n    'Email': lead.email,\n    'Email Confidence': lead.emailConfidence,\n    'Phone': lead.phone || apollo.sanitized_phone || '',\n    'LinkedIn URL': apollo.linkedin_url || '',\n    'Facebook URL': apollo.facebook_url || '',\n    'Date Added': new Date().toISOString().split('T')[0],\n  }\n};"
+      },
+      "id": "combine-lead-record",
+      "name": "Combine Lead Record",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1820, 0]
+    },
+    {
+      "parameters": {
+        "operation": "append",
+        "documentId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "YOUR_GOOGLE_SHEET_ID_HERE"
+        },
+        "sheetName": {
+          "__rl": true,
+          "mode": "name",
+          "value": "Leads"
+        },
+        "columns": {
+          "mappingMode": "autoMapInputData",
+          "value": {}
+        },
+        "options": {}
+      },
+      "id": "append-to-google-sheet",
+      "name": "Append to Google Sheet",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [2080, 0]
+    }
+  ],
+  "connections": {
+    "Manual Trigger": {
+      "main": [[{ "node": "Search Criteria", "type": "main", "index": 0 }]]
+    },
+    "Search Criteria": {
+      "main": [[{ "node": "Apollo - Search Companies", "type": "main", "index": 0 }]]
+    },
+    "Apollo - Search Companies": {
+      "main": [[{ "node": "Flatten Companies", "type": "main", "index": 0 }]]
+    },
+    "Flatten Companies": {
+      "main": [[{ "node": "Hunter - Domain Search", "type": "main", "index": 0 }]]
+    },
+    "Hunter - Domain Search": {
+      "main": [[{ "node": "Flatten Hunter Leads", "type": "main", "index": 0 }]]
+    },
+    "Flatten Hunter Leads": {
+      "main": [[{ "node": "Apollo - Enrich Person", "type": "main", "index": 0 }]]
+    },
+    "Apollo - Enrich Person": {
+      "main": [[{ "node": "Combine Lead Record", "type": "main", "index": 0 }]]
+    },
+    "Combine Lead Record": {
+      "main": [[{ "node": "Append to Google Sheet", "type": "main", "index": 0 }]]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}

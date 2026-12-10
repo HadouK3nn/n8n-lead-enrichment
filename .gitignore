@@ -1,0 +1,3 @@
+# Never commit real lead exports or local env files
+*.csv
+.env
